@@ -1853,11 +1853,16 @@ float Creature::GetAttackDistance(Unit const* player) const
 
 void Creature::setDeathState(DeathState s)
 {
+    // Set this before Unit::setDeathState removes auras.
+    // Aura removal can trigger UpdateObjectVisibility(), which checks
+    // whether a dead creature's corpse-removal timer is still active.
+    if (s == JUST_DIED)
+        m_corpseRemoveTime = time(NULL) + m_corpseDelay;
+
     Unit::setDeathState(s);
 
     if (s == JUST_DIED)
     {
-        m_corpseRemoveTime = time(NULL) + m_corpseDelay;
 
         m_respawnTime = time(NULL) + (m_respawnDelayMax ? urand(m_respawnDelay, m_respawnDelayMax) : m_respawnDelay) + m_corpseDelay;
 
