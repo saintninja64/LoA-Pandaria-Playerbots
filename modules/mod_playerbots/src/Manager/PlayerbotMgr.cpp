@@ -487,6 +487,7 @@ void PlayerbotHolder::DisablePlayerBot(ObjectGuid guid)
 
         { std::unique_lock<std::shared_mutex> guard(playerBotsMutex); playerBots.erase(guid); }  // deletes bot player ptr inside this WorldSession PlayerBotMap
 
+        sPlayerbotsMgr->RemovePlayerBotData(guid, true);
         delete botAI;
     }
 }
@@ -1560,7 +1561,11 @@ PlayerbotAI* PlayerbotsMgr::GetPlayerbotAI(Player* player)
     if (itr != _playerbotsAIMap.end())
     {
         if (itr->second->IsBotAI())
-            return reinterpret_cast<PlayerbotAI*>(itr->second);
+        {
+            PlayerbotAI* botAI = reinterpret_cast<PlayerbotAI*>(itr->second);
+            if (botAI->GetBot() == player)
+                return botAI;
+        }
     }
 
     return nullptr;

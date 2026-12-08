@@ -214,6 +214,17 @@ public:
         }
 
         sRandomPlayerbotMgr->OnPlayerLogout(player);
+
+        // A bot may already have been removed from playerBots by LogoutPlayerBot().
+        // Clean up its AI here if DisablePlayerBot() did not already do so.
+        if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(player))
+        {
+            if (!botAI->IsRealPlayer() && botAI->GetBot() == player)
+            {
+                sPlayerbotsMgr->RemovePlayerBotData(player->GetGUID(), true);
+                delete botAI;
+            }
+        }
     }
 
     void OnPlayerbotLogoutBots() override { sRandomPlayerbotMgr->LogoutAllBots(); }
