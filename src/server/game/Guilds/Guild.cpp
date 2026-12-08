@@ -4212,6 +4212,13 @@ void Guild::ApplyXP(uint32 xp, Player* source)
         _experience -= sGuildMgr->GetXPForGuildLevel(GetLevel());
         LevelUp(oldLevel, source);
     }
+
+    // Refresh guild XP for all online guild members.
+    for (Members::const_iterator itr = m_members.begin(); itr != m_members.end(); ++itr)
+    {
+        if (Player* player = itr->second->FindPlayer())
+            SendGuildXP(player->GetSession());
+    }
 }
 
 void Guild::LevelUp(uint32 oldLevel, Player *source)
