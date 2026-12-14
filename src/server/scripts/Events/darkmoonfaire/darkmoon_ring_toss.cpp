@@ -34,7 +34,10 @@ namespace
     float const BoothRange = 65.0f;
     float const TurtleSearchRange = 45.0f;
     float const RingHitRadius = 2.75f;
-    float const RingTossVisualSpeed = 12.0f;
+    float const RingTossVisualSpeed = 6.0f;
+    uint32 const RingTossHitVisual = 21469;
+    uint32 const RingTossMissVisual = 21464;
+    uint32 const RingTossInstructionsTextId = 18286; // gossip_menu 13013: "You give me a game token, and I'll give you ten rings..."
 
     uint32 const SpellDarkmoonCannon = 102178;
     uint32 const SpellDarkmoonTonkCommander = 102121;
@@ -121,23 +124,23 @@ namespace
         });
     }
 
-    void PlayRingThrowVisual(Player* player, WorldLocation const* dest, Creature const* hitTurtle, SpellInfo const* spellInfo)
+    // The ring flight. Visual 21471 belongs to the throw spell 101695 itself (the client already plays it on cast) and
+    // has no missile, so replaying it showed no ring. The retail flights are the missile visuals of the follow-up
+    // spells: 21469 (101699, ring onto Dubenko) and 21464 (101697/101698, ring onto the ground), both speed 6.
+    // Only the visuals are sent: casting 101699 would trigger 101807, which gives a second kill credit per hit.
+    void PlayRingThrowVisual(Player* player, WorldLocation const* dest, Creature const* hitTurtle)
     {
         if (!player || !dest)
             return;
 
-        uint32 visualId = DarkmoonRingToss::GetThrowSpellVisual(spellInfo ? spellInfo->SpellVisual[0] : 0);
-        if (!visualId)
-            return;
-
         if (hitTurtle)
         {
-            player->SendPlaySpellVisual(visualId, hitTurtle->GetGUID(), RingTossVisualSpeed);
+            player->SendPlaySpellVisual(RingTossHitVisual, hitTurtle->GetGUID(), RingTossVisualSpeed);
             return;
         }
 
-        player->SendPlaySpellVisual(visualId, dest->GetPositionX(), dest->GetPositionY(),
-            DarkmoonRingToss::GetThrowDestinationVisualZ(dest->GetPositionZ()), RingTossVisualSpeed);
+        player->SendPlaySpellVisual(RingTossMissVisual, dest->GetPositionX(), dest->GetPositionY(), dest->GetPositionZ(),
+            RingTossVisualSpeed);
     }
 }
 
@@ -306,7 +309,7 @@ public:
         if (action == GOSSIP_ACTION_INFO_DEF + 1)
         {
             player->ADD_GOSSIP_ITEM(GOSSIP_ICON_CHAT, GossipBackText, GOSSIP_SENDER_MAIN, GOSSIP_ACTION_INFO_DEF + 3);
-            player->SEND_GOSSIP_MENU(player->GetGossipTextId(creature), creature->GetGUID());
+            player->SEND_GOSSIP_MENU(RingTossInstructionsTextId, creature->GetGUID());
             return true;
         }
 
@@ -383,7 +386,7 @@ public:
                 return;
 
             Creature* hitTurtle = FindHitTurtle(player, dest);
-            PlayRingThrowVisual(player, dest, hitTurtle, GetSpellInfo());
+            PlayRingThrowVisual(player, dest, hitTurtle);
 
             if (hitTurtle)
                 AwardRingHit(player, ai);

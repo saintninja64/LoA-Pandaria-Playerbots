@@ -19,6 +19,9 @@
 #include "GameEventMgr.h"
 #include "Transport.h"
 #include "Random.h"
+#include <initializer_list>
+#include <mutex>
+#include <unordered_map>
 
 // Darkmoon Deathmatch
 enum DarkmoonDeathmatchData
@@ -248,46 +251,78 @@ class transport_merry_go_round : public TransportScript
     public:
         transport_merry_go_round() : TransportScript("transport_merry_go_round") { }
 
-        void OnCreate(Transport* transport) override
+        // The seats used to be spawned in OnCreate. That runs before the transport is in the world,
+        // and Transport::AddPassenger ignores passengers until it is, so the seats never boarded the
+        // carousel. As loose (non-DB) spawns they were also deleted for good on the first grid unload
+        // (GridUnload = 1), leaving an empty, turning platform. Spawn them from OnUpdate instead,
+        // once the transport is live and its grid is loaded, and again whenever they are gone.
+        void OnUpdate(Transport* transport, uint32 /*diff*/) override
+        {
+            if (!transport->IsInWorld() || !transport->GetMap()->IsGridLoaded(transport->GetPositionX(), transport->GetPositionY()))
+                return;
+
+            {
+                std::lock_guard<std::mutex> guard(_checkLock);
+                uint32& lastCheck = _lastCheck[transport->GetGUID()];
+                uint32 const now = getMSTime();
+                if (lastCheck && getMSTimeDiff(lastCheck, now) < SeatCheckInterval)
+                    return;
+                lastCheck = now;
+            }
+
+            for (WorldObject* passenger : transport->GetPassengers())
+                if (Creature* creature = passenger->ToCreature())
+                    if (IsSeatEntry(creature->GetEntry()))
+                        return;
+
+            for (auto&& passenger : passengers)
+                SpawnSeat(transport, passenger.first, passenger.second);
+        }
+
+    private:
+        static uint32 const SeatCheckInterval = 5 * IN_MILLISECONDS;
+
+        static bool IsSeatEntry(uint32 entry)
         {
             for (auto&& passenger : passengers)
-            {
-                Map* map = transport->GetMap();
-                Creature* creature = new Creature();
-                if (!creature->Create(map->GenerateLowGuid<HighGuid::Unit>(), map, PHASEMASK_NORMAL, passenger.first, 0, 0, passenger.second.GetPositionX(), passenger.second.GetPositionY(), passenger.second.GetPositionZ(), passenger.second.GetOrientation()))
-                {
-                    delete creature;
-                    return;
-                }
-
-                creature->SetRespawnTime(0);
-
-                float x, y, z, o;
-                creature->GetPosition(x, y, z, o);
-
-                creature->SetTransport(transport);
-                creature->m_movementInfo.transport.guid = transport->GetGUID();
-                creature->m_movementInfo.transport.pos.Relocate(x, y, z, o);
-                transport->CalculatePassengerPosition(x, y, z, &o);
-                creature->Relocate(x, y, z, o);
-
-                bool spawned = false;
-                if (creature->IsInWorld())
-                {
-                    creature->UpdateObjectVisibility(true);
-                    spawned = true;
-                }
-                else if (creature->GetMap()->AddToMap(creature))
-                    spawned = true;
-                else
-                    spawned = false;
-
-                if (creature->IsPositionValid() && spawned)
-                    transport->AddPassenger(creature);
-                else if (!creature->GetMap()->AddToMap(creature))
-                    delete creature;
-            }
+                if (passenger.first == entry)
+                    return true;
+            return false;
         }
+
+        static void SpawnSeat(Transport* transport, uint32 entry, Position const& offset)
+        {
+            Map* map = transport->GetMap();
+            float x, y, z, o;
+            offset.GetPosition(x, y, z, o);
+            transport->CalculatePassengerPosition(x, y, z, &o);
+
+            Creature* creature = new Creature();
+            if (!creature->Create(map->GenerateLowGuid<HighGuid::Unit>(), map, PHASEMASK_NORMAL, entry, 0, 0, x, y, z, o))
+            {
+                delete creature;
+                return;
+            }
+
+            creature->SetTransport(transport);
+            creature->m_movementInfo.transport.guid = transport->GetGUID();
+            creature->m_movementInfo.transport.pos.Relocate(offset);
+            creature->SetHomePosition(x, y, z, o);
+            creature->SetTransportHomePosition(offset);
+
+            if (!creature->IsPositionValid() || !map->AddToMap(creature))
+            {
+                creature->SetTransport(nullptr);
+                delete creature;
+                return;
+            }
+
+            // Removed again by WorldObject::CleanupsBeforeDelete when the seat despawns or its grid unloads.
+            transport->AddPassenger(creature);
+        }
+
+        std::mutex _checkLock;
+        std::unordered_map<ObjectGuid, uint32> _lastCheck;
 };
 
 // 134815 - WHEE!
@@ -415,6 +450,98 @@ class spell_darkmoon_moonfang_curse : public SpellScript
     }
 };
 
+// Aim assist for the Darkmoon mini-game "cone" shots. Their DBC cones are very narrow (Shoot 101872: 1 degree,
+// Tonk cannon 102292: 7 degrees), so a shot only connects when the shooter faces a target almost exactly;
+// a shot that finds nothing has no missile or impact. When the cone finds nothing, pick the valid target
+// closest to the shooter's facing, within DarkmoonAimTolerance of it and within range.
+static float const DarkmoonAimTolerance = float(M_PI) / 6.0f; // 30 degrees either side of the facing
+
+static WorldObject* SelectDarkmoonAimTarget(Unit* shooter, std::initializer_list<uint32> entries, float range, uint32 requiredAura)
+{
+    std::list<Creature*> candidates;
+    for (uint32 entry : entries)
+        shooter->GetCreatureListWithEntryInGridAppend(candidates, entry, range);
+
+    Creature* best = nullptr;
+    float bestAngle = DarkmoonAimTolerance;
+    for (Creature* candidate : candidates)
+    {
+        if (candidate == shooter || !candidate->IsAlive() || !shooter->IsWithinDist3d(candidate, range))
+            continue;
+        if (requiredAura && !candidate->HasAura(requiredAura))
+            continue;
+
+        float angle = Position::NormalizeOrientation(shooter->GetAngle(candidate) - shooter->GetOrientation());
+        if (angle > float(M_PI))
+            angle = 2.0f * float(M_PI) - angle;
+
+        if (angle <= bestAngle)
+        {
+            bestAngle = angle;
+            best = candidate;
+        }
+    }
+
+    return best;
+}
+
+// 101872 - Shoot (Shooting Gallery, quest 29438)
+// Only lit (Marked!) targets can be hit (conditions 13/1/101872), so the wide tolerance just means
+// "face the lit target", from anywhere behind the counter. The core only relaxes the 1 degree cone within
+// 3 yd, i.e. standing on the counter.
+class spell_darkmoon_shooting_gallery_shoot : public SpellScript
+{
+    PrepareSpellScript(spell_darkmoon_shooting_gallery_shoot);
+
+    enum
+    {
+        NPC_SHOOTING_GALLERY_TARGET_BUNNY = 24171,
+        SPELL_SHOOTING_GALLERY_MARKED     = 102341
+    };
+
+    void SelectTarget(std::list<WorldObject*>& targets)
+    {
+        if (!targets.empty() || !GetCaster())
+            return;
+
+        if (WorldObject* target = SelectDarkmoonAimTarget(GetCaster(), { NPC_SHOOTING_GALLERY_TARGET_BUNNY }, 20.0f, SPELL_SHOOTING_GALLERY_MARKED))
+            targets.push_back(target);
+    }
+
+    void Register() override
+    {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_darkmoon_shooting_gallery_shoot::SelectTarget, EFFECT_0, TARGET_UNIT_CONE_ENTRY);
+    }
+};
+
+// 102292 - Cannon (Darkmoon Steam Tonk, quest 29434 "Tonk Commander")
+// Cast by the Tonk; 7 degree, 7 yd cone, one target. Only Tonk Targets can be hit (conditions 13/1/102292):
+// the Enemy Tonks / MiniZeps are moving obstacles that can't be destroyed (they regenerate out of combat).
+class spell_darkmoon_tonk_cannon : public SpellScript
+{
+    PrepareSpellScript(spell_darkmoon_tonk_cannon);
+
+    enum
+    {
+        NPC_TONK_TARGET = 33081
+    };
+
+    void SelectTarget(std::list<WorldObject*>& targets)
+    {
+        if (!targets.empty() || !GetCaster())
+            return;
+
+        float const range = GetSpellInfo()->Effects[EFFECT_0].CalcRadius(GetCaster());
+        if (WorldObject* target = SelectDarkmoonAimTarget(GetCaster(), { NPC_TONK_TARGET }, range, 0))
+            targets.push_back(target);
+    }
+
+    void Register() override
+    {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_darkmoon_tonk_cannon::SelectTarget, EFFECT_0, TARGET_UNIT_CONE_ENTRY);
+    }
+};
+
 void AddSC_darkmoon_island()
 {
     new npc_darkmoon_deathmatch_announcer();
@@ -426,4 +553,6 @@ void AddSC_darkmoon_island()
     new spell_script<spell_darkmoon_free_your_mind>("spell_darkmoon_free_your_mind");
     new spell_script<spell_darkmoon_moonfang_tears>("spell_darkmoon_moonfang_tears");
     new spell_script<spell_darkmoon_moonfang_curse>("spell_darkmoon_moonfang_curse");
+    new spell_script<spell_darkmoon_shooting_gallery_shoot>("spell_darkmoon_shooting_gallery_shoot");
+    new spell_script<spell_darkmoon_tonk_cannon>("spell_darkmoon_tonk_cannon");
 }
