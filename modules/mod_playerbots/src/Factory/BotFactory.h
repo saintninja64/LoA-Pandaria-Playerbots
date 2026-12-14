@@ -15,6 +15,9 @@ public:
     static void Init();
     void Refresh();
     void Randomize(bool incremental);
+    /// A full Randomize resets the specialization and picks a random one. Call this first to have it re-pick the
+    /// bot's current spec instead (the ".playerbots bot init=" commands and the addclass re-gear on add).
+    void KeepCurrentSpec();
     void ClearEverything();
 
     void InitEquipment(bool incremental, bool second_chance = false);
@@ -71,6 +74,7 @@ private:
     uint32 level;
     uint32 itemQuality;
     uint32 gearScoreLimit;
+    int32 keepSpecTab = -1;  // ChrSpecialization TabPage to re-pick in InitTalentsTree, -1 = random
 protected:
     Player* bot;
     PlayerbotAI* botAI;

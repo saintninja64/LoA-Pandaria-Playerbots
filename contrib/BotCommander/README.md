@@ -1,0 +1,34 @@
+# Bot Commander (experimental)
+
+> **Experimental:** this addon is new and has only had light testing. Expect rough edges in the layout and
+> behaviour, and report problems (with any Lua error text) so they can be fixed.
+
+A control panel for the playerbots in this server, for the Mists of Pandaria 5.4.8 client (interface 50400).
+It only sends chat commands the server already understands, so it needs no extra server setup beyond this
+repository's worldserver.
+
+## Install
+
+Copy the `BotCommander` folder into `World of Warcraft\Interface\AddOns\` on the computer you play from, then
+type `/botc` in game to open or close the panel.
+
+## What it does
+
+- **Add a bot by class**: one button per class (`.playerbots bot addclass <class>`).
+- **Add or remove by name**: `.playerbots bot add|remove <name>`.
+- **Orders to the whole group** (party/raid chat): Follow, Stay, Attack, Tank, Max DPS, Flee, Summon, Revive.
+- **Per group member**:
+  - Spec: pick a specialization or auto-pick talents (`talents spec <name>` whisper).
+  - Follow / Stay.
+  - Level: bring the bot to your level with gear near your gear score, keeping its spec
+    (`.playerbots bot init=auto <name>`). This replaces its gear, empties its bags and resets its quests and
+    professions, so be careful with your own alt characters.
+  - Save: add the bot to your friends list and the Saved bots panel.
+  - X: log the bot out.
+- **Level all / Remove all**: the same for every bot in the group.
+- **Saved bots panel**: Call (log the bot back in to your group) or Forget each saved bot.
+
+## Known limits
+
+- The group list shows at most 10 members.
+- Group orders show up in your party/raid chat, and bots answer with whispers.

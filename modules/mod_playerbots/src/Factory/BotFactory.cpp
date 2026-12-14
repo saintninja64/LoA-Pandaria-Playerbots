@@ -1269,7 +1269,7 @@ void BotFactory::InitTalentsTree(bool reset)
         // -- Select spec
         if (bot->GetLevel() >= 10)
         {
-            uint32 const tab = PickRandomSpecTab(bot);
+            uint32 const tab = keepSpecTab >= 0 ? uint32(keepSpecTab) : PickRandomSpecTab(bot);
             WorldPacket p(CMSG_SET_PRIMARY_TALENT_TREE);
             p << tab;
             bot->GetSession()->HandeSetTalentSpecialization(p);
@@ -1320,6 +1320,12 @@ static uint32 GetSpecTabPage(Player* bot)
         if (spec->classId == bot->GetClass() && spec->TabPage < MAX_SPECIALIZATIONS - 1)
             return spec->TabPage;
     return MAX_SPECIALIZATIONS;
+}
+
+void BotFactory::KeepCurrentSpec()
+{
+    uint32 const tab = GetSpecTabPage(bot);
+    keepSpecTab = tab < MAX_SPECIALIZATIONS - 1 ? int32(tab) : -1;
 }
 
 /// #734 - AC InitTalentsTree -> InitTalentsByTemplate + InitTalents (Bot/Factory/PlayerbotFactory.cpp:1669-1745,

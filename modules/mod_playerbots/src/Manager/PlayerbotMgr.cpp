@@ -650,6 +650,7 @@ void PlayerbotHolder::OnBotLogin(Player* const bot)
         if (mixedGearScore == 0)
             mixedGearScore = 1;
         BotFactory factory(bot, master->GetLevel(), ITEM_QUALITY_LEGENDARY, mixedGearScore);
+        factory.KeepCurrentSpec();  // a bot called back later keeps the spec its master gave it
         factory.Randomize(false);
     }
 
@@ -733,9 +734,9 @@ void PlayerbotHolder::OnBotLogin(Player* const bot)
 //  - "addaccount"'s security gate (AiPlayerbot.AllowAccountBots/AllowTrustedAccountBots) is kept;
 //    the "linked accounts" half of it (IsAccountLinked) is dropped - this fork has no account-linking
 //    feature (group-functionality-parity.md section 5.2 calls it out as optional/not built).
-//  - "init=auto" (gearscore-matched init) needs a BotInitGuard concurrency lock and a
-//    resetInstanceIdForAltBots/autoInitEquipLevelLimitRatio config pair that do not exist on this
-//    fork; left out rather than guessed at (falls through to "unknown command").
+//  - "init=auto" (gearscore-matched init) runs on the world thread like every other init=, so AC's
+//    BotInitGuard lock is not needed; resetInstanceIdForAltBots is not ported. Every init= keeps the
+//    bot's current spec (BotFactory::KeepCurrentSpec) and only works on the caller's own bots.
 //  - "refresh=raid"/"levelup"/"refresh"/"random"/"quests" are out of #177's scope (add/remove/login/
 //    logout/list/init only) and are not ported here.
 //  - the "addclass"-only restriction AC applies before init= (IsAddclassBot()) has no equivalent
@@ -743,7 +744,7 @@ void PlayerbotHolder::OnBotLogin(Player* const bot)
 //  - the "bot not found" fallback that AC gets from sRandomPlayerbotMgr.GetPlayerBot(guid) (a lookup
 //    this fork's RandomPlayerbotMgr does not expose) is replaced with ObjectAccessor::
 //    FindConnectedPlayer(guid), equivalent for an already-logged-in bot.
-std::string const PlayerbotHolder::ProcessBotCommand(std::string const cmd, ObjectGuid guid, ObjectGuid /*masterguid*/,
+std::string const PlayerbotHolder::ProcessBotCommand(std::string const cmd, ObjectGuid guid, ObjectGuid masterguid,
     bool /*admin*/, uint32 masterAccountId, uint32 /*masterGuildId*/)
 {
     if (!sPlayerbotAIConfig->enabled || guid.IsEmpty())
@@ -788,39 +789,62 @@ std::string const PlayerbotHolder::ProcessBotCommand(std::string const cmd, Obje
 
     if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
     {
-        if (Player* master = botAI->GetMaster())
+        Player* master = botAI->GetMaster();
+        if (master && master->GetGUID() != masterguid)
+            return "not your bot";
+        if (master)
         {
+            // Every init= re-levels the bot to its master and re-gears it, keeping the spec it has now.
+            auto reinit = [bot, master](uint32 quality, uint32 gearScore)
+            {
+                BotFactory factory(bot, master->GetLevel(), quality, gearScore);
+                factory.KeepCurrentSpec();
+                factory.Randomize(false);
+            };
+
             if (cmd == "init=white" || cmd == "init=common")
             {
-                BotFactory(bot, master->GetLevel(), ITEM_QUALITY_NORMAL).Randomize(false);
+                reinit(ITEM_QUALITY_NORMAL, 0);
                 return "ok";
             }
             else if (cmd == "init=green" || cmd == "init=uncommon")
             {
-                BotFactory(bot, master->GetLevel(), ITEM_QUALITY_UNCOMMON).Randomize(false);
+                reinit(ITEM_QUALITY_UNCOMMON, 0);
                 return "ok";
             }
             else if (cmd == "init=blue" || cmd == "init=rare")
             {
-                BotFactory(bot, master->GetLevel(), ITEM_QUALITY_RARE).Randomize(false);
+                reinit(ITEM_QUALITY_RARE, 0);
                 return "ok";
             }
             else if (cmd == "init=epic" || cmd == "init=purple")
             {
-                BotFactory(bot, master->GetLevel(), ITEM_QUALITY_EPIC).Randomize(false);
+                reinit(ITEM_QUALITY_EPIC, 0);
                 return "ok";
             }
             else if (cmd == "init=legendary" || cmd == "init=yellow")
             {
-                BotFactory(bot, master->GetLevel(), ITEM_QUALITY_LEGENDARY).Randomize(false);
+                reinit(ITEM_QUALITY_LEGENDARY, 0);
                 return "ok";
+            }
+            else if (cmd == "init=auto")
+            {
+                // AC PlayerbotMgr.cpp "init=auto": the master's level and mixed gear score (the same formula the
+                // addclass re-gear in OnBotLogin uses), scaled by AiPlayerbot.AutoInitEquipLevelLimitRatio.
+                uint32 gs = uint32(PlayerbotAI::GetMixedGearScore(master, true, false, 12) *
+                    sPlayerbotAIConfig->autoInitEquipLevelLimitRatio);
+                if (!gs)
+                    gs = 1; // 0 would mean "no limit"
+                reinit(ITEM_QUALITY_LEGENDARY, gs);
+                return "ok, level " + std::to_string(master->GetLevel()) + ", gear score limit: " +
+                    std::to_string(gs / PlayerbotAI::GetItemScoreMultiplier(ItemQualities(ITEM_QUALITY_EPIC))) + " (for epic)";
             }
             else
             {
                 int gs;
                 if (sscanf(cmd.c_str(), "init=%d", &gs) == 1)
                 {
-                    BotFactory(bot, master->GetLevel(), ITEM_QUALITY_LEGENDARY, gs).Randomize(false);
+                    reinit(ITEM_QUALITY_LEGENDARY, uint32(gs));
                     // AC PlayerbotMgr.cpp:807-811 reports the limit divided by the epic multiplier.
                     return "ok, gear score limit: " + std::to_string(gs / PlayerbotAI::GetItemScoreMultiplier(ItemQualities(ITEM_QUALITY_EPIC))) + "(for epic)";
                 }
