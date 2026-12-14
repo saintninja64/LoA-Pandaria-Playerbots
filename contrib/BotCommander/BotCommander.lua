@@ -485,6 +485,79 @@ end
 saved:SetScript("OnShow", RefreshSaved)
 
 ---------------------------------------------------------------------------------------------------------------------
+-- Minimap button: left-click opens/closes the panel, right-click the Saved bots panel, drag to move it around the map.
+
+local minimapButton = CreateFrame("Button", "BotCommanderMinimapButton", Minimap)
+minimapButton:SetSize(31, 31)
+minimapButton:SetFrameStrata("MEDIUM")
+minimapButton:SetFrameLevel(8)
+minimapButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+minimapButton:RegisterForDrag("LeftButton")
+minimapButton:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+
+local mmBackground = minimapButton:CreateTexture(nil, "BACKGROUND")
+mmBackground:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+mmBackground:SetSize(20, 20)
+mmBackground:SetPoint("TOPLEFT", 7, -5)
+
+local mmIcon = minimapButton:CreateTexture(nil, "ARTWORK")
+mmIcon:SetTexture("Interface\\Icons\\INV_Misc_GroupNeedMore")
+mmIcon:SetSize(20, 20)
+mmIcon:SetPoint("TOPLEFT", 6, -5)
+mmIcon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+
+local mmBorder = minimapButton:CreateTexture(nil, "OVERLAY")
+mmBorder:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+mmBorder:SetSize(53, 53)
+mmBorder:SetPoint("TOPLEFT")
+
+local function PlaceMinimapButton()
+    local angle = math.rad((BotCommanderDB.minimap and BotCommanderDB.minimap.angle) or 225)
+    local radius = (Minimap:GetWidth() / 2) + 10
+    minimapButton:ClearAllPoints()
+    minimapButton:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * radius, math.sin(angle) * radius)
+end
+
+local function DragMinimapButton()
+    local mx, my = Minimap:GetCenter()
+    local cx, cy = GetCursorPosition()
+    local scale = Minimap:GetEffectiveScale()
+    BotCommanderDB.minimap = BotCommanderDB.minimap or {}
+    BotCommanderDB.minimap.angle = math.deg(math.atan2(cy / scale - my, cx / scale - mx))
+    PlaceMinimapButton()
+end
+
+local function SetMinimapButtonShown(show)
+    BotCommanderDB.minimap = BotCommanderDB.minimap or {}
+    BotCommanderDB.minimap.hide = not show
+    minimapButton:SetShown(show)
+end
+
+minimapButton:SetScript("OnDragStart", function(self)
+    self:SetScript("OnUpdate", DragMinimapButton)
+end)
+minimapButton:SetScript("OnDragStop", function(self)
+    self:SetScript("OnUpdate", nil)
+end)
+minimapButton:SetScript("OnClick", function(self, mouseButton)
+    if mouseButton == "RightButton" then
+        if not frame:IsShown() then frame:Show() end
+        saved:SetShown(not saved:IsShown())
+    else
+        frame:SetShown(not frame:IsShown())
+    end
+end)
+minimapButton:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine("Bot Commander")
+    GameTooltip:AddLine("Left-click: open or close the panel", 1, 1, 1)
+    GameTooltip:AddLine("Right-click: Saved bots", 1, 1, 1)
+    GameTooltip:AddLine("Drag: move this button", 1, 1, 1)
+    GameTooltip:Show()
+end)
+minimapButton:SetScript("OnLeave", GameTooltip_Hide)
+
+---------------------------------------------------------------------------------------------------------------------
 -- Events and slash command
 
 frame:SetScript("OnShow", Refresh)
@@ -497,6 +570,8 @@ frame:SetScript("OnEvent", function(self, event, arg1)
             self:ClearAllPoints()
             self:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
         end
+        PlaceMinimapButton()
+        minimapButton:SetShown(not (BotCommanderDB.minimap and BotCommanderDB.minimap.hide))
     elseif event == "GROUP_ROSTER_UPDATE" and self:IsShown() then
         Refresh()
     end
@@ -504,6 +579,12 @@ end)
 
 SLASH_BOTCOMMANDER1 = "/botc"
 SLASH_BOTCOMMANDER2 = "/botcommander"
-SlashCmdList.BOTCOMMANDER = function()
-    frame:SetShown(not frame:IsShown())
+SlashCmdList.BOTCOMMANDER = function(msg)
+    msg = strlower(strtrim(msg or ""))
+    if msg == "minimap" then
+        SetMinimapButtonShown(not minimapButton:IsShown())
+        Print("minimap button " .. (minimapButton:IsShown() and "shown." or "hidden. Type /botc minimap to show it again."))
+    else
+        frame:SetShown(not frame:IsShown())
+    end
 end

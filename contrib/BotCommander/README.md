@@ -10,7 +10,10 @@ repository's worldserver.
 ## Install
 
 Copy the `BotCommander` folder into `World of Warcraft\Interface\AddOns\` on the computer you play from, then
-type `/botc` in game to open or close the panel.
+click the Bot Commander button on the minimap (or type `/botc`) to open or close the panel.
+
+The minimap button: left-click opens or closes the panel, right-click opens the Saved bots panel, and dragging
+moves it around the minimap (its place is remembered). `/botc minimap` hides or shows the button.
 
 ## What it does
 
