@@ -56,6 +56,7 @@ local GROUP_ORDERS = {
 }
 
 local WIDTH = 420
+local COMPACT_WIDTH = 370 -- wide enough for the 4-per-row group orders
 local SAVED_WIDTH = 250
 local MAX_SAVED_ROWS = 30
 local ROW_HEIGHT = 22
@@ -172,6 +173,8 @@ title:SetText("Bot Commander")
 local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
 close:SetPoint("TOPRIGHT", -6, -6)
 
+local SetCompact -- defined after every section exists
+
 local function Label(text, anchor, yOffset)
     local fs = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     fs:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, yOffset)
@@ -201,6 +204,10 @@ local function ColorButtonText(button, classToken)
         button:GetFontString():SetTextColor(color.r, color.g, color.b)
     end
 end
+
+local compactToggle = Button(frame, "Compact", 64, function() SetCompact(not BotCommanderDB.compact) end,
+    "Compact: show only the bot orders (for encounters). Full: show everything, including adding bots.")
+compactToggle:SetPoint("TOPLEFT", 14, -14)
 
 -- Lays buttons out in a grid under `anchor`; returns the last row's first button for further anchoring.
 local function Grid(buttons, anchor, perRow, width, yOffset)
@@ -274,6 +281,10 @@ removeByName:SetPoint("LEFT", addByName, "RIGHT", 2, 0)
 
 local orderLabel = Label("Orders to the whole group:", nameBox, -8)
 orderLabel:SetPoint("TOPLEFT", nameBox, "BOTTOMLEFT", -6, -8)
+
+-- The add-bot section, hidden in compact mode.
+local addWidgets = { addLabel, nameLabel, nameBox, addByName, removeByName }
+for _, b in ipairs(classButtons) do table.insert(addWidgets, b) end
 
 local orderButtons = {}
 for _, o in ipairs(GROUP_ORDERS) do
@@ -374,6 +385,18 @@ local function CreateRow(i)
     return row
 end
 
+-- Compact rows keep only the orders: name, Follow, Stay.
+local function ApplyRowMode(row)
+    local compact = BotCommanderDB.compact
+    row:SetWidth((compact and COMPACT_WIDTH or WIDTH) - 36)
+    row.spec:SetShown(not compact)
+    row.level:SetShown(not compact)
+    row.save:SetShown(not compact)
+    row.remove:SetShown(not compact)
+    row.follow:ClearAllPoints()
+    row.follow:SetPoint("LEFT", compact and row.name or row.spec, "RIGHT", 2, 0)
+end
+
 local emptyText = frame:CreateFontString(nil, "OVERLAY", "GameFontDisable")
 emptyText:SetPoint("TOPLEFT", membersLabel, "BOTTOMLEFT", 0, -10)
 emptyText:SetText("No one in your group yet.")
@@ -386,6 +409,7 @@ local function Refresh()
         local row = rows[i] or CreateRow(i)
         local m = members[i]
         row.member = m
+        ApplyRowMode(row)
         row.name:SetText(m.name)
         local color = RAID_CLASS_COLORS[m.class]
         if color then
@@ -485,6 +509,42 @@ end
 saved:SetScript("OnShow", RefreshSaved)
 
 ---------------------------------------------------------------------------------------------------------------------
+-- Compact mode: only the group orders and each bot's Follow/Stay, to keep the panel small during an encounter.
+
+-- The frame's height is measured from its anchors, which the client lays out on the next frame: refresh again then.
+local relayout = CreateFrame("Frame")
+relayout:Hide()
+relayout:SetScript("OnUpdate", function(self)
+    self:Hide()
+    if frame:IsShown() then Refresh() end
+end)
+
+SetCompact = function(compact)
+    BotCommanderDB.compact = compact and true or nil
+    for _, w in ipairs(addWidgets) do
+        w:SetShown(not compact)
+    end
+    if compact then nameBox:ClearFocus() end
+    removeAll:SetShown(not compact)
+    levelAll:SetShown(not compact)
+    savedToggle:SetShown(not compact)
+    if compact then saved:Hide() end
+
+    orderLabel:ClearAllPoints()
+    if compact then
+        orderLabel:SetPoint("TOPLEFT", topAnchor, "BOTTOMLEFT", 0, -4)
+    else
+        orderLabel:SetPoint("TOPLEFT", nameBox, "BOTTOMLEFT", -6, -8)
+    end
+
+    frame:SetWidth(compact and COMPACT_WIDTH or WIDTH)
+    compactToggle:SetText(compact and "Full" or "Compact")
+    for _, row in ipairs(rows) do ApplyRowMode(row) end
+    if frame:IsShown() then Refresh() end
+    relayout:Show()
+end
+
+---------------------------------------------------------------------------------------------------------------------
 -- Minimap button: left-click opens/closes the panel, right-click the Saved bots panel, drag to move it around the map.
 
 local minimapButton = CreateFrame("Button", "BotCommanderMinimapButton", Minimap)
@@ -540,8 +600,12 @@ minimapButton:SetScript("OnDragStop", function(self)
     self:SetScript("OnUpdate", nil)
 end)
 minimapButton:SetScript("OnClick", function(self, mouseButton)
-    if mouseButton == "RightButton" then
+    if mouseButton == "LeftButton" and IsShiftKeyDown() then
+        SetCompact(not BotCommanderDB.compact)
+        frame:Show()
+    elseif mouseButton == "RightButton" then
         if not frame:IsShown() then frame:Show() end
+        if BotCommanderDB.compact then SetCompact(false) end -- Saved bots is a full-mode panel
         saved:SetShown(not saved:IsShown())
     else
         frame:SetShown(not frame:IsShown())
@@ -551,6 +615,7 @@ minimapButton:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     GameTooltip:AddLine("Bot Commander")
     GameTooltip:AddLine("Left-click: open or close the panel", 1, 1, 1)
+    GameTooltip:AddLine("Shift-click: compact (orders only) or full panel", 1, 1, 1)
     GameTooltip:AddLine("Right-click: Saved bots", 1, 1, 1)
     GameTooltip:AddLine("Drag: move this button", 1, 1, 1)
     GameTooltip:Show()
@@ -572,6 +637,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         end
         PlaceMinimapButton()
         minimapButton:SetShown(not (BotCommanderDB.minimap and BotCommanderDB.minimap.hide))
+        SetCompact(BotCommanderDB.compact)
     elseif event == "GROUP_ROSTER_UPDATE" and self:IsShown() then
         Refresh()
     end
@@ -584,6 +650,9 @@ SlashCmdList.BOTCOMMANDER = function(msg)
     if msg == "minimap" then
         SetMinimapButtonShown(not minimapButton:IsShown())
         Print("minimap button " .. (minimapButton:IsShown() and "shown." or "hidden. Type /botc minimap to show it again."))
+    elseif msg == "compact" or msg == "full" then
+        SetCompact(msg == "compact")
+        frame:Show()
     else
         frame:SetShown(not frame:IsShown())
     end

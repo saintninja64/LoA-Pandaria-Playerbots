@@ -15,6 +15,11 @@ click the Bot Commander button on the minimap (or type `/botc`) to open or close
 The minimap button: left-click opens or closes the panel, right-click opens the Saved bots panel, and dragging
 moves it around the minimap (its place is remembered). `/botc minimap` hides or shows the button.
 
+**Compact mode** keeps the panel small for an encounter: it shows only the group orders and each bot's
+Follow/Stay, and hides adding bots, Spec, Level, Save, remove and the Saved bots panel. Switch with the
+Compact/Full button at the top left of the panel, Shift-click on the minimap button, or `/botc compact` and
+`/botc full`. The mode is remembered between sessions.
+
 ## What it does
 
 - **Add a bot by class**: one button per class (`.playerbots bot addclass <class>`).
