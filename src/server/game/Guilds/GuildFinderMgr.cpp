@@ -106,7 +106,7 @@ void GuildFinderMgr::LoadMembershipRequests()
         {
             CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_GUILD_FINDER_APPLICANT);
             stmt->setUInt32(0, guildId);
-            stmt->setUInt32(1, playerId);
+            stmt->setUInt32(1, playerId.GetCounter());
             CharacterDatabase.Execute(stmt);
             continue;
         }
@@ -128,12 +128,18 @@ void GuildFinderMgr::LoadMembershipRequests()
 
 void GuildFinderMgr::AddMembershipRequest(uint32 guildGuid, MembershipRequest const& request)
 {
-    _membershipRequests[guildGuid].push_back(request);
+    // Re-applying to the same guild replaces the old application (the DB row is a REPLACE too)
+    std::vector<MembershipRequest>& requests = _membershipRequests[guildGuid];
+    requests.erase(std::remove_if(requests.begin(), requests.end(), [&request](MembershipRequest const& existing)
+    {
+        return existing.GetPlayerGUID() == request.GetPlayerGUID();
+    }), requests.end());
+    requests.push_back(request);
 
     CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
     CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_REP_GUILD_FINDER_APPLICANT);
     stmt->setUInt32(0, request.GetGuildId());
-    stmt->setUInt32(1, request.GetPlayerGUID());
+    stmt->setUInt32(1, request.GetPlayerGUID().GetCounter());
     stmt->setUInt8(2, request.GetAvailability());
     stmt->setUInt8(3, request.GetClassRoles());
     stmt->setUInt8(4, request.GetInterests());
@@ -157,7 +163,7 @@ void GuildFinderMgr::RemoveAllMembershipRequestsFromPlayer(uint32 playerId)
     {
         std::vector<MembershipRequest>::iterator itr2 = itr->second.begin();
         for (; itr2 != itr->second.end(); ++itr2)
-            if (itr2->GetPlayerGUID() == playerId)
+            if (itr2->GetPlayerGUID().GetCounter() == playerId)
                 break;
 
         if (itr2 == itr->second.end())
@@ -166,7 +172,7 @@ void GuildFinderMgr::RemoveAllMembershipRequestsFromPlayer(uint32 playerId)
         CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
         CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_GUILD_FINDER_APPLICANT);
         stmt->setUInt32(0, itr2->GetGuildId());
-        stmt->setUInt32(1, itr2->GetPlayerGUID());
+        stmt->setUInt32(1, itr2->GetPlayerGUID().GetCounter());
         trans->Append(stmt);
 
         CharacterDatabase.CommitTransaction(trans);
@@ -182,7 +188,7 @@ void GuildFinderMgr::RemoveMembershipRequest(uint32 playerId, uint32 guildId)
 {
     std::vector<MembershipRequest>::iterator itr = _membershipRequests[guildId].begin();
     for (; itr != _membershipRequests[guildId].end(); ++itr)
-        if (itr->GetPlayerGUID() == playerId)
+        if (itr->GetPlayerGUID().GetCounter() == playerId)
             break;
 
     if (itr == _membershipRequests[guildId].end())
@@ -192,7 +198,7 @@ void GuildFinderMgr::RemoveMembershipRequest(uint32 playerId, uint32 guildId)
 
     CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_GUILD_FINDER_APPLICANT);
     stmt->setUInt32(0, itr->GetGuildId());
-    stmt->setUInt32(1, itr->GetPlayerGUID());
+    stmt->setUInt32(1, itr->GetPlayerGUID().GetCounter());
     trans->Append(stmt);
 
     CharacterDatabase.CommitTransaction(trans);
@@ -216,7 +222,7 @@ std::list<MembershipRequest> GuildFinderMgr::GetAllMembershipRequestsForPlayer(u
         std::vector<MembershipRequest> const& guildReqs = itr->second;
         for (std::vector<MembershipRequest>::const_iterator itr2 = guildReqs.begin(); itr2 != guildReqs.end(); ++itr2)
         {
-            if (itr2->GetPlayerGUID() == playerGuid)
+            if (itr2->GetPlayerGUID().GetCounter() == playerGuid)
             {
                 resultSet.push_back(*itr2);
                 break;
@@ -233,7 +239,7 @@ uint8 GuildFinderMgr::CountRequestsFromPlayer(uint32 playerId)
     {
         for (std::vector<MembershipRequest>::const_iterator itr2 = itr->second.begin(); itr2 != itr->second.end(); ++itr2)
         {
-            if (itr2->GetPlayerGUID() != playerId)
+            if (itr2->GetPlayerGUID().GetCounter() != playerId)
                 continue;
             ++result;
             break;
@@ -276,7 +282,7 @@ LFGuildStore GuildFinderMgr::GetGuildsMatchingSetting(LFGuildPlayer& settings, T
 bool GuildFinderMgr::HasRequest(uint32 playerId, uint32 guildId)
 {
     for (std::vector<MembershipRequest>::const_iterator itr = _membershipRequests[guildId].begin(); itr != _membershipRequests[guildId].end(); ++itr)
-        if (itr->GetPlayerGUID() == playerId)
+        if (itr->GetPlayerGUID().GetCounter() == playerId)
             return true;
     return false;
 }

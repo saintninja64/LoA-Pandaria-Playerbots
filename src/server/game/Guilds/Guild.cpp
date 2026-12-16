@@ -2089,7 +2089,10 @@ void Guild::HandleInviteMember(WorldSession* session, std::string const& name)
     Player* pInvitee = ObjectAccessor::FindPlayerByName(name);
     if (!pInvitee)
     {
-        SendCommandResult(session, GUILD_COMMAND_INVITE, ERR_GUILD_PLAYER_NOT_FOUND_S, name);
+        // An offline character who applied to this guild through the Guild Finder
+        // can't receive the invite popup, so accepting the application adds them directly.
+        if (!HandleInviteOfflineApplicant(session, name))
+            SendCommandResult(session, GUILD_COMMAND_INVITE, ERR_GUILD_PLAYER_NOT_FOUND_S, name);
         return;
     }
 
@@ -2206,6 +2209,57 @@ void Guild::HandleInviteMember(WorldSession* session, std::string const& name)
 
     pInvitee->GetSession()->SendPacket(&data);
     TC_LOG_DEBUG("guild", "SMSG_GUILD_INVITE [%s]", pInvitee->GetName().c_str());
+}
+
+bool Guild::HandleInviteOfflineApplicant(WorldSession* session, std::string const& name)
+{
+    ObjectGuid inviteeGuid = sObjectMgr->GetPlayerGUIDByName(name);
+    if (!inviteeGuid || !sGuildFinderMgr->HasRequest(inviteeGuid.GetCounter(), m_id))
+        return false;
+
+    Player* player = session->GetPlayer();
+
+    if (!HasRankRight(player, GR_RIGHT_INVITE))
+    {
+        SendCommandResult(session, GUILD_COMMAND_INVITE, ERR_GUILD_PERMISSIONS);
+        return true;
+    }
+
+    CharacterNameData const* nameData = sWorld->GetCharacterNameData(inviteeGuid);
+    if ((nameData && nameData->m_race == RACE_PANDAREN_NEUTRAL) ||
+        (!sWorld->getBoolConfig(CONFIG_ALLOW_TWO_SIDE_INTERACTION_GUILD) &&
+         sObjectMgr->GetPlayerTeamByGUID(inviteeGuid) != player->GetTeam()))
+    {
+        SendCommandResult(session, GUILD_COMMAND_INVITE, ERR_GUILD_NOT_ALLIED, name);
+        return true;
+    }
+
+    if (Player::GetGuildIdFromDB(inviteeGuid))
+    {
+        SendCommandResult(session, GUILD_COMMAND_INVITE, ERR_ALREADY_IN_GUILD_S, name);
+        return true;
+    }
+
+    if (m_members.size() >= GUILD_MEMBERS_LIMIT)
+    {
+        SendCommandResult(session, GUILD_COMMAND_INVITE, ERR_GUILD_INTERNAL);
+        return true;
+    }
+
+    LogEvent(GUILD_EVENT_LOG_INVITE_PLAYER, player->GetGUID().GetCounter(), inviteeGuid.GetCounter());
+
+    if (!AddMember(inviteeGuid))
+    {
+        SendCommandResult(session, GUILD_COMMAND_INVITE, ERR_GUILD_INTERNAL);
+        return true;
+    }
+
+    TC_LOG_DEBUG("guild", "Player %s accepted offline Guild Finder applicant %s into guild %u",
+        player->GetName().c_str(), name.c_str(), m_id);
+
+    // Refresh the roster; AddMember already pushed the applicant list update
+    HandleRoster(session);
+    return true;
 }
 
 void Guild::HandleAcceptMember(WorldSession* session)

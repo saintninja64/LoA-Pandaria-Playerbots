@@ -131,7 +131,7 @@ void WorldSession::HandleGuildFinderBrowse(WorldPacket& recvPacket)
 
         bufferData.WriteByteSeq(guildGUID[3]);
         bufferData << uint32(guild->GetEmblemInfo().GetBackgroundColor());
-        bufferData << uint8(sGuildFinderMgr->HasRequest(player->GetGUID(), guild->GetGUID())); // Request pending
+        bufferData << uint8(sGuildFinderMgr->HasRequest(player->GetGUID().GetCounter(), guild->GetId())); // Request pending
         bufferData.WriteByteSeq(guildGUID[0]);
         bufferData << uint32(guild->GetAchievementMgr().GetAchievementPoints());
         bufferData.WriteByteSeq(guildGUID[2]);
