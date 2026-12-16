@@ -1,7 +1,7 @@
 ## Interface: 50400
 ## Title: Bot Commander (experimental)
 ## Notes: EXPERIMENTAL. Add, command and respec playerbots (LoA-Pandaria-Playerbots). Minimap button or /botc to toggle.
-## Version: 1.3
+## Version: 1.4
 ## SavedVariables: BotCommanderDB
 
 BotCommander.lua

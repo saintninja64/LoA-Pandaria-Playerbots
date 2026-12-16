@@ -74,7 +74,10 @@ local function ServerCommand(cmd)
 end
 
 local function GroupChannel()
-    if IsInRaid() then
+    -- A dungeon finder group is an instance group: its chat is INSTANCE_CHAT, not PARTY/RAID.
+    if IsInGroup(LE_PARTY_CATEGORY_INSTANCE) and not IsInGroup(LE_PARTY_CATEGORY_HOME) then
+        return "INSTANCE_CHAT"
+    elseif IsInRaid() then
         return "RAID"
     elseif GetNumGroupMembers() > 0 then
         return "PARTY"

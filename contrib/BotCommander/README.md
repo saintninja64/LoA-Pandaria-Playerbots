@@ -39,4 +39,7 @@ Compact/Full button at the top left of the panel, Shift-click on the minimap but
 ## Known limits
 
 - The group list shows at most 10 members.
-- Group orders show up in your party/raid chat, and bots answer with whispers.
+- Group orders show up in your party/raid chat (instance chat in a dungeon finder group), and bots answer with
+  whispers.
+- In a dungeon finder group, Level and X act on the random bots you were matched with: Level re-gears them and X
+  logs them out of your dungeon.
