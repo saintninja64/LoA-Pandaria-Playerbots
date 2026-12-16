@@ -46,8 +46,8 @@ void GuildFinderMgr::LoadGuildSettings()
     //                                                           0                1             2                  3             4           5             6         7
     QueryResult result = CharacterDatabase.Query("SELECT gfgs.guildId, gfgs.availability, gfgs.classRoles, gfgs.interests, gfgs.level, gfgs.listed, gfgs.comment, c.race "
                                                  "FROM guild_finder_guild_settings gfgs "
-                                                 "LEFT JOIN guild_member gm ON gm.guildid=gfgs.guildId "
-                                                 "LEFT JOIN characters c ON c.guid = gm.guid LIMIT 1");
+                                                 "LEFT JOIN guild g ON g.guildid = gfgs.guildId "
+                                                 "LEFT JOIN characters c ON c.guid = g.leaderguid");
 
     if (!result)
     {
@@ -248,6 +248,9 @@ LFGuildStore GuildFinderMgr::GetGuildsMatchingSetting(LFGuildPlayer& settings, T
     for (LFGuildStore::const_iterator itr = _guildSettings.begin(); itr != _guildSettings.end(); ++itr)
     {
         LFGuildSettings const& guildSettings = itr->second;
+
+        if (!guildSettings.IsListed())
+            continue;
 
         if (guildSettings.GetTeam() != faction)
             continue;
