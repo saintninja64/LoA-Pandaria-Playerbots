@@ -47,6 +47,7 @@
 
 #include "LfgActions.h"
 
+#include "Config.h"
 #include "Event.h"
 #include "Group.h"
 #include "LFGMgr.h"
@@ -61,6 +62,8 @@
 #include "RandomPlayerbotMgr.h"
 #include "WorldPacket.h"
 
+#include <algorithm>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 
@@ -104,6 +107,19 @@ void QueueLfgCall(Player* bot, char const* name, std::function<void(Player*)> ca
 {
     PlayerbotWorldThreadProcessor::instance().QueueOperation(
         std::make_unique<LfgWorldThreadOperation>(bot->GetGUID(), name, std::move(call)));
+}
+
+// AC declines a proposal while the bot is in combat or dead. A random bot queued by LfgJoinAction is out questing or
+// grinding, so with four of them in a proposal one is usually fighting: its decline failed the proposal for everyone
+// (the real player included) and removed it from the queue, and the player saw bots join and leave without the group
+// ever forming. A random bot accepts whatever it is doing: LfgAcceptAction refreshes it (resurrect, full health) and the
+// dungeon teleport ends its fight. Other bots (a player's own) keep AC's rule.
+bool AcceptLfgProposal(Player* bot)
+{
+    if (sRandomPlayerbotMgr->IsRandomBot(bot) && !bot->GetGroup())
+        return true;
+
+    return !(bot->IsInCombat() || bot->isDead());
 }
 
 uint32 GetLfgRoles(Player* bot)
@@ -193,7 +209,7 @@ bool LfgAcceptAction::Execute(Event event)
     uint32 id = AI_VALUE(uint32, "lfg proposal");
     if (id)
     {
-        bool const accept = !(bot->IsInCombat() || bot->isDead());
+        bool const accept = AcceptLfgProposal(bot);
         // #142: world thread (file header); AC queues CMSG_LFG_PROPOSAL_RESULT (:200-223).
         QueueLfgCall(bot, "LfgProposalResult",
                      [id, accept](Player* p) { sLFGMgr->UpdateProposal(id, p->GetGUID(), accept); });
@@ -274,7 +290,7 @@ bool LfgAcceptAction::Execute(Event event)
     if (!proposalId)
         return false;
 
-    bool const accept = !(bot->IsInCombat() || bot->isDead());
+    bool const accept = AcceptLfgProposal(bot);
     // #142: world thread (file header); AC queues CMSG_LFG_PROPOSAL_RESULT (:226-256).
     QueueLfgCall(bot, "LfgProposalResult",
                  [proposalId, accept](Player* p) { sLFGMgr->UpdateProposal(proposalId, p->GetGUID(), accept); });
@@ -346,8 +362,14 @@ bool LfgJoinAction::JoinLFG()
     // #702 (beyond AC, off unless AiPlayerbot.LfgAnyLevel.Enable = 1): dungeons a real player queued outside their
     // level range take bots within AiPlayerbot.LfgAnyLevel.LevelWindow levels of that player (LfgAnyLevelRequests.h).
     bool const anyLevel = LfgAnyLevel::Enabled();
-    std::vector<LfgAnyLevel::Request> const anyLevelRequests =
-        anyLevel ? LfgAnyLevel::Snapshot(bot->GetTeamId()) : std::vector<LfgAnyLevel::Request>();
+    std::vector<LfgAnyLevel::Request> const anyLevelRequests = LfgAnyLevel::Snapshot(bot->GetTeamId());
+
+    // A random dungeon is expanded per player into the specific dungeons that player's level allows (LFGMgr::JoinLfg ->
+    // GetCompatibleDungeons), and the queue groups players per specific dungeon. A Random Classic Dungeon spans levels
+    // 15 to 60, so a level 50 bot (Zul'Farrak, Sunken Temple...) queued next to a level 24 player (Wailing Caverns,
+    // Blackfathom Deeps...) shares no dungeon with them and can never be grouped with them, while still taking a queue
+    // slot. A bot queues for a random dungeon only within this many levels of a real player of its team queued for it.
+    int32 const randomLevelWindow = sConfigMgr->GetIntDefault("AiPlayerbot.LfgRandomLevelWindow", 4);
     // #830: AiPlayerbot.LfgAnyLevel.ItemLevelWindow compares this with the requester's (unused while that key is 0)
     float const botItemLevel = anyLevel ? bot->GetAverageItemLevel() : 0.0f;
 
@@ -362,8 +384,16 @@ bool LfgJoinAction::JoinLFG()
         uint32 const botLevel = bot->GetLevel();
 
         // AC :118-122: in level range, and a specific dungeon only within 10 levels of its minimum.
-        bool const nativeOk = !((dungeon->minlevel && (botLevel < dungeon->minlevel || botLevel > dungeon->maxlevel)) ||
+        bool nativeOk = !((dungeon->minlevel && (botLevel < dungeon->minlevel || botLevel > dungeon->maxlevel)) ||
             (botLevel > uint32(dungeon->minlevel) + 10 && dungeon->type == LFG_TYPE_DUNGEON));
+
+        if (nativeOk && dungeon->type == LFG_TYPE_RANDOM && randomLevelWindow >= 0)
+            nativeOk = std::any_of(anyLevelRequests.begin(), anyLevelRequests.end(),
+                [&](LfgAnyLevel::Request const& request)
+                {
+                    return request.dungeonId == dungeon->id &&
+                        std::abs(int32(botLevel) - int32(request.level)) <= randomLevelWindow;
+                });
         if (anyLevel ? !LfgAnyLevel::AcceptBot(anyLevelRequests, dungeon->id, botLevel, nativeOk, botItemLevel) : !nativeOk)
             continue;
 

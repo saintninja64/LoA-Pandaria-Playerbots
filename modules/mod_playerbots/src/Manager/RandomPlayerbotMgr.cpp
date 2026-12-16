@@ -4442,7 +4442,8 @@ void RandomPlayerbotMgr::CheckLfgQueue()
 
                 LfgDungeons[player->GetTeamId()].push_back(dungeon->id);
 
-                if (anyLevel)
+                // Requests are collected even without any-level LFG: LfgJoinAction also needs the requester's level for
+                // a random dungeon (AiPlayerbot.LfgRandomLevelWindow), whatever LfgAnyLevel.Enable says.
                 {
                     // #830: a premade group is scaled to its highest player level (AutoBalance), so its bots are picked
                     // around that member's level and item level; a solo requester is its own reference (phase 1).

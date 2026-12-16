@@ -688,6 +688,12 @@ AiPlayerbot.PreQuests = 0
 # Default: 1 (enabled)
 AiPlayerbot.RandomBotJoinLfg = 1
 
+# Random dungeons (beyond AC): a random bot queues for a Random Dungeon only when it is within this many levels of a
+# real player of its team queued for it. The dungeon finder expands a random dungeon into the specific dungeons each
+# player's level allows, so a bot far from the player's level shares no dungeon with them and can never join their
+# group. -1 = off (any level the random dungeon allows, as AC). Read on every join.
+AiPlayerbot.LfgRandomLevelWindow = 4
+
 # #702 (beyond AC): any-level dungeon finder. When a real player queues a dungeon outside its own level range
 # (worldserver.conf LFG.AnyLevel.Enable = 1), random bots within LevelWindow levels of that player queue for it
 # instead of bots in the dungeon's own range (bots in range still join when an in-range real player queued it too).
