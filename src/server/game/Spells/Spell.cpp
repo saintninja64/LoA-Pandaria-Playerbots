@@ -7196,6 +7196,42 @@ SpellCastResult Spell::CheckPetCast(Unit* target)
     return CheckCast(true);
 }
 
+// A transform aura counts as a polymorph that blocks actions only when it is
+// tagged with the polymorph mechanic AND its spell also applies a real crowd
+// control aura (Polymorph, Hex, ...). Cosmetic transforms such as the Winter
+// Veil Wondervolt or Hallow's End costumes carry the polymorph mechanic in the
+// client data but are only costumes, and must not stop the player from acting.
+static bool IsActionBlockingPolymorph(SpellInfo const* spellInfo)
+{
+    if (!(spellInfo->GetAllEffectsMechanicMask() & (1 << MECHANIC_POLYMORPH)))
+        return false;
+
+    for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+    {
+        switch (spellInfo->Effects[i].ApplyAuraName)
+        {
+            case SPELL_AURA_MOD_CONFUSE:
+            case SPELL_AURA_MOD_FEAR:
+            case SPELL_AURA_MOD_STUN:
+            case SPELL_AURA_MOD_PACIFY:
+            case SPELL_AURA_MOD_SILENCE:
+            case SPELL_AURA_MOD_PACIFY_SILENCE:
+                return true;
+            default:
+                break;
+        }
+    }
+    return false;
+}
+
+static bool HasActionBlockingPolymorph(Unit const* unit)
+{
+    for (AuraEffect const* eff : unit->GetAuraEffectsByType(SPELL_AURA_TRANSFORM))
+        if (IsActionBlockingPolymorph(eff->GetSpellInfo()))
+            return true;
+    return false;
+}
+
 SpellCastResult Spell::CheckCasterAuras() const
 {
     // FIXME
@@ -7249,7 +7285,7 @@ SpellCastResult Spell::CheckCasterAuras() const
         prevented_reason = SPELL_FAILED_SILENCED;
     else if (unitflag & UNIT_FLAG_PACIFIED && m_spellInfo->PreventionType & SPELL_PREVENTION_TYPE_PACIFY)
         prevented_reason = SPELL_FAILED_PACIFIED;
-    else if ((m_spellInfo->PreventionType & SPELL_PREVENTION_TYPE_POLYMORPH || m_CastItem) && m_caster->HasAuraType(SPELL_AURA_TRANSFORM) && m_caster->HasAuraWithMechanic(1 << MECHANIC_POLYMORPH))
+    else if ((m_spellInfo->PreventionType & SPELL_PREVENTION_TYPE_POLYMORPH || m_CastItem) && HasActionBlockingPolymorph(m_caster))
         prevented_reason = SPELL_FAILED_PREVENTED_BY_MECHANIC;
 
     // ...then crowd control
@@ -7336,7 +7372,7 @@ SpellCastResult Spell::CheckCasterAuras() const
                                 break;
                             case SPELL_AURA_TRANSFORM:
                                 if (m_spellInfo->PreventionType & SPELL_PREVENTION_TYPE_POLYMORPH || m_CastItem)
-                                    if (aura->GetSpellInfo()->GetAllEffectsMechanicMask() & (1 << MECHANIC_POLYMORPH) && !(mechanic_immune & (1 << MECHANIC_POLYMORPH)))
+                                    if (IsActionBlockingPolymorph(aura->GetSpellInfo()) && !(mechanic_immune & (1 << MECHANIC_POLYMORPH)))
                                         return SPELL_FAILED_PREVENTED_BY_MECHANIC;
                             default: break;
                         }
