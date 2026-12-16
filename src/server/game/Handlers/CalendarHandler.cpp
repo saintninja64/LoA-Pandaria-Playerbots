@@ -109,6 +109,7 @@ void WorldSession::HandleCalendarGetCalendar(WorldPacket& /*recvData*/)
     }
 
 #ifdef SEND_SERVERSIDE_HOLIDAYS
+    std::set<uint32> sentHolidays;
     for (auto&& event : sGameEventMgr->GetEventMap())
     {
         if (!event.holiday_id)
@@ -118,12 +119,62 @@ void WorldSession::HandleCalendarGetCalendar(WorldPacket& /*recvData*/)
         if (!holiday)
             continue;
 
+        // The client draws every holiday from its own Holidays.dbc AND every holiday
+        // in this packet, so a holiday sent here that the client can already place
+        // shows up twice. Only send holidays the client cannot place by itself:
+        // ones whose dates were changed by `holiday_dates`, or whose DBC dates have
+        // all passed. Fixed yearly dates ("yy"), weekly events and Call to Arms
+        // rotations are left to the client's DBC.
+        if (event.end && event.end < currTime) // expired game_event (old Darkmoon locations, rated BG seasons...)
+            continue;
+
+        if (!sentHolidays.insert(holiday->Id).second) // one entry per holiday
+            continue;
+
+        {
+            auto const& modified = sGameEventMgr->modifiedHolidays;
+            bool clientCanPlace = !std::binary_search(modified.begin(), modified.end(), holiday->Id);
+            if (clientCanPlace)
+            {
+                bool singleDate = ((holiday->Date[0] >> 24) & 0x1F) == 31;
+                bool repeating = holiday->CalendarFilterType == 0 || holiday->CalendarFilterType == 2 || holiday->Looping;
+                bool futureDate = false;
+                for (uint8 i = 0; i < MAX_HOLIDAY_DATES && holiday->Date[i] && !futureDate; ++i)
+                {
+                    uint32 date = holiday->Date[i];
+                    tm timeInfo = tm();
+                    timeInfo.tm_year = ((date >> 24) & 0x1F) + 100;
+                    timeInfo.tm_mon = (date >> 20) & 0xF;
+                    timeInfo.tm_mday = ((date >> 14) & 0x3F) + 1;
+                    timeInfo.tm_isdst = -1;
+                    futureDate = mktime(&timeInfo) + time_t(holiday->Duration[0]) * HOUR > currTime;
+                }
+                clientCanPlace = singleDate || repeating || futureDate;
+            }
+
+            if (clientCanPlace)
+                continue;
+        }
+
+        // Only the running or next occurrence is sent. Later ones would only be a guess
+        // (a yearly holiday moves around, see GameEventMgr::SetHolidayEventTime), and the
+        // client draws some of the extra date slots in the wrong year: with 11 dates,
+        // Noblegarden 2031 showed up in February next to the real one in March.
+        time_t firstStart = event.start;
+        if (event.occurence && currTime > event.start)
+        {
+            time_t occurence = time_t(event.occurence) * MINUTE;
+            firstStart += ((currTime - event.start) / occurence) * occurence;
+            if (currTime >= firstStart + time_t(event.length) * MINUTE)
+                firstStart += occurence;
+        }
+
         bool original = holiday->CalendarFilterType == 0 || // Fishing (Weekly)
                         holiday->CalendarFilterType == 2;   // Call to Arms
 
         std::string holidayTexture = holiday->TextureFilename;
 
-        std::function<void(uint32, ByteBuffer*)> appendDateIndex = [holiday, event, original](uint32 dateIndex, ByteBuffer* holidaysInfoBuffer)
+        std::function<void(uint32, ByteBuffer*)> appendDateIndex = [holiday, &event, original, firstStart](uint32 dateIndex, ByteBuffer* holidaysInfoBuffer)
         {
             if (dateIndex > 10) // we get broken packed time when index more than 10, idk why
                 *holidaysInfoBuffer << uint32(0);
@@ -135,8 +186,10 @@ void WorldSession::HandleCalendarGetCalendar(WorldPacket& /*recvData*/)
             }
             else if (original)
                 *holidaysInfoBuffer << uint32(holiday->Date[dateIndex]);
+            else if (!dateIndex)
+                holidaysInfoBuffer->AppendPackedTime(firstStart);
             else
-                holidaysInfoBuffer->AppendPackedTime(event.start + event.occurence * MINUTE * dateIndex);
+                *holidaysInfoBuffer << uint32(0);
         };
 
         data.WriteBits(holidayTexture.size(), 6);

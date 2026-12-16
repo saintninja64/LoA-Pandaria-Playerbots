@@ -1076,6 +1076,19 @@ uint32 GameEventMgr::Update()                               // return the next e
         // must do the activating first, and after that the deactivating
         // so first queue it
         //TC_LOG_ERROR("sql.sql", "Checking event %u", itr);
+
+        // A yearly holiday's dates change every year (Easter, lunar calendar...), so once an
+        // occurrence is over, place the next one from the holiday dates instead of adding a
+        // fixed occurrence to the old start.
+        {
+            GameEventData& event = mGameEvent[itr];
+            if (event.holidayStage && event.state == GAMEEVENT_NORMAL && !IsActiveEvent(itr) &&
+                event.start < currenttime && currenttime >= event.start + time_t(event.length) * MINUTE)
+                if (HolidaysEntry const* holiday = sHolidaysStore.LookupEntry(event.holiday_id))
+                    if (holiday->CalendarFilterType == -1 && !holiday->Looping)
+                        SetHolidayEventTime(event);
+        }
+
         if (CheckOneGameEvent(itr))
         {
             // if the world event is in NEXTPHASE state, and the time has passed to finish this event, then do so
@@ -2345,7 +2358,10 @@ void GameEventMgr::SetHolidayEventTime(GameEventData& event)
     switch (holiday->CalendarFilterType)
     {
         case -1: // Yearly
-            event.occurence = YEAR / MINUTE; // Not all too useful
+            // Not YEAR: that is 12 * 30 days, so the holiday crept 5 days earlier every year.
+            // Leap days still shift it, which is why Update() places
+            // each occurrence again from the dates once the previous one is over.
+            event.occurence = 365 * DAY / MINUTE;
             break;
         case 0: // Weekly
             event.occurence = WEEK / MINUTE;
@@ -2392,20 +2408,29 @@ void GameEventMgr::SetHolidayEventTime(GameEventData& event)
         // try to get next start time (skip past dates)
         time_t startTime = mktime(&timeInfo);
 
-        if (curTime < startTime + event.length * MINUTE)
+        if (curTime < startTime + stageOffset + event.length * MINUTE)
         {
             event.start = startTime + stageOffset;
             break;
         }
         else if (singleDate)
         {
+            // Not running since last year: this year's date, or next year's once this year's stage is over
             tm tmCopy;
             localtime_r(&curTime, &tmCopy);
             int year = tmCopy.tm_year; // This year
             tmCopy = timeInfo;
             tmCopy.tm_year = year;
 
-            event.start = mktime(&tmCopy) + stageOffset;
+            time_t thisYear = mktime(&tmCopy);
+            if (curTime >= thisYear + stageOffset + event.length * MINUTE)
+            {
+                tmCopy = timeInfo;
+                tmCopy.tm_year = year + 1;
+                thisYear = mktime(&tmCopy);
+            }
+
+            event.start = thisYear + stageOffset;
             break;
         }
         else
