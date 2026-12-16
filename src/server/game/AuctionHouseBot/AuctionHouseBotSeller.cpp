@@ -26,8 +26,12 @@
 #include "ItemEnchantmentMgr.h"
 #include "Log.h"
 #include "ObjectMgr.h"
-//#include "Random.h"
+#include "SpellInfo.h"
+#include "SpellMgr.h"
+#include "Random.h"
+#include <algorithm>
 #include <sstream>
+#include <type_traits>
 
 AuctionBotSeller::AuctionBotSeller()
 {
@@ -109,6 +113,38 @@ bool AuctionBotSeller::Initialize()
     }
 
     TC_LOG_DEBUG("ahbot", "Loot filter has %u items", (uint32)lootItems.size());
+
+    // Profession materials: every item a primary/secondary profession recipe consumes. Drawn at random from the whole
+    // item pool they almost never show up (a few hundred trade goods auctions spread over thousands of entries), so they
+    // are kept in stock per item instead (AddCommodityAuctions).
+    std::unordered_set<uint32> reagentItems;
+    _commodityItems.clear();
+    _commoditySet.clear();
+    bool const commoditiesEnabled = sAuctionBotConfig->GetConfig(CONFIG_AHBOT_COMMODITY_ENABLED) &&
+        sAuctionBotConfig->GetConfig(CONFIG_AHBOT_COMMODITY_PER_ITEM) > 0;
+    if (commoditiesEnabled)
+    {
+        for (uint32 i = 0; i < sSkillLineAbilityStore.GetNumRows(); ++i)
+        {
+            SkillLineAbilityEntry const* ability = sSkillLineAbilityStore.LookupEntry(i);
+            if (!ability)
+                continue;
+
+            SkillLineEntry const* skill = sSkillLineStore.LookupEntry(ability->SkillLine);
+            if (!skill || (skill->CategoryID != SKILL_CATEGORY_PROFESSION && skill->CategoryID != SKILL_CATEGORY_SECONDARY))
+                continue;
+
+            SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(ability->Spell);
+            if (!spellInfo)
+                continue;
+
+            for (uint8 r = 0; r < MAX_SPELL_REAGENTS; ++r)
+                if (spellInfo->Reagent[r] > 0)
+                    reagentItems.insert(uint32(spellInfo->Reagent[r]));
+        }
+
+        TC_LOG_DEBUG("ahbot", "Profession recipes use %u distinct reagent items", (uint32)reagentItems.size());
+    }
     TC_LOG_DEBUG("ahbot", "Sorting and cleaning items for AHBot seller...");
 
     uint32 itemsAdded = 0;
@@ -142,6 +178,24 @@ bool AuctionBotSeller::Initialize()
         // forced exclude filter
         if (excludeItems.count(itemId))
             continue;
+
+        // profession materials: stocked per item, outside the random pools. Only tradeable materials (no binding,
+        // not quest items), and vendor-sold reagents (thread, flux, salt...) only if vendor items are allowed.
+        // The loot/misc filters are skipped on purpose: crafted intermediates (bars, bolts, leather) are in no loot table.
+        if (reagentItems.count(itemId))
+        {
+            uint32 itemClass = prototype->GetClass();
+            if ((itemClass == ITEM_CLASS_TRADE_GOODS || itemClass == ITEM_CLASS_GEM || itemClass == ITEM_CLASS_REAGENT) &&
+                prototype->GetQuality() <= sAuctionBotConfig->GetConfig(CONFIG_AHBOT_COMMODITY_MAX_QUALITY) &&
+                prototype->GetBonding() == BIND_NONE && !prototype->StartQuest &&
+                (prototype->GetSellPrice() > 0 || prototype->GetBuyPrice() > 0) &&
+                (sAuctionBotConfig->GetConfig(CONFIG_AHBOT_ITEMS_VENDOR) || !npcItems.count(itemId)))
+            {
+                _commodityItems.push_back(itemId);
+                _commoditySet.insert(itemId);
+                continue;
+            }
+        }
 
         // forced include filter
         if (includeItems.count(itemId))
@@ -367,7 +421,11 @@ bool AuctionBotSeller::Initialize()
         ++itemsAdded;
     }
 
-    if (!itemsAdded)
+    if (!_commodityItems.empty())
+        TC_LOG_INFO("ahbot", "AuctionHouseBot seller will keep %u profession materials in stock (%u auctions of each per house)",
+            (uint32)_commodityItems.size(), sAuctionBotConfig->GetConfig(CONFIG_AHBOT_COMMODITY_PER_ITEM));
+
+    if (!itemsAdded && _commodityItems.empty())
     {
         TC_LOG_ERROR("ahbot", "AuctionHouseBot seller not have items, disabled.");
         sAuctionBotConfig->SetConfig(CONFIG_AHBOT_ALLIANCE_ITEM_AMOUNT_RATIO, 0);
@@ -549,6 +607,8 @@ uint32 AuctionBotSeller::SetStat(SellerConfiguration& config)
 {
     AllItemsArray itemsSaved(MAX_AUCTION_QUALITY, std::vector<uint32>(MAX_ITEM_CLASS));
 
+    config.CommodityCount.clear();
+
     AuctionHouseObject* auctionHouse = sAuctionMgr->GetAuctionsMap(config.GetHouseType());
     for (AuctionHouseObject::AuctionEntryMap::const_iterator itr = auctionHouse->GetAuctionsBegin(); itr != auctionHouse->GetAuctionsEnd(); ++itr)
     {
@@ -558,8 +618,16 @@ uint32 AuctionBotSeller::SetStat(SellerConfiguration& config)
         {
             ItemTemplate const* prototype = item->GetTemplate();
             if (prototype)
+            {
                 if (!auctionEntry->owner || sAuctionBotConfig->IsBotChar(auctionEntry->owner)) // Add only ahbot items
-                    ++itemsSaved[prototype->GetQuality()][prototype->GetClass()];
+                {
+                    // profession materials are counted per item, apart from the random pools' quotas
+                    if (_commoditySet.count(prototype->GetId()))
+                        ++config.CommodityCount[prototype->GetId()];
+                    else if (prototype->GetQuality() < MAX_AUCTION_QUALITY && prototype->GetClass() < MAX_ITEM_CLASS)
+                        ++itemsSaved[prototype->GetQuality()][prototype->GetClass()];
+                }
+            }
         }
     }
 
@@ -855,24 +923,6 @@ void AuctionBotSeller::AddNewAuctions(SellerConfiguration& config)
     else
         items = sAuctionBotConfig->GetItemPerCycleNormal();
 
-    uint32 houseid = 0;
-    switch (config.GetHouseType())
-    {
-        case AUCTION_HOUSE_ALLIANCE:
-            houseid = AUCTIONHOUSE_ALLIANCE;
-            break;
-        case AUCTION_HOUSE_HORDE:
-            houseid = AUCTIONHOUSE_HORDE;
-            break;
-        default:
-            houseid = AUCTIONHOUSE_NEUTRAL;
-            break;
-    }
-
-    AuctionHouseEntry const* ahEntry = sAuctionHouseStore.LookupEntry(houseid);
-
-    AuctionHouseObject* auctionHouse = sAuctionMgr->GetAuctionsMap(config.GetHouseType());
-
     ItemsToSellArray itemsToSell;
     AllItemsArray allItems(MAX_AUCTION_QUALITY, std::vector<uint32>(MAX_ITEM_CLASS));
     // Main loop
@@ -902,65 +952,159 @@ void AuctionBotSeller::AddNewAuctions(SellerConfiguration& config)
             continue;
         }
 
-        uint32 stackCount = GetStackSizeForItem(prototype, config);
-
-        Item* item = Item::CreateItem(itemId, stackCount);
-        if (!item)
-        {
-            TC_LOG_ERROR("ahbot", "AHBot: Item::CreateItem() returned nullptr for item %u (stack: %u)", itemId, stackCount);
-            return;
-        }
-
-        // Update the just created item so that if it needs random properties it has them.
-        // Ex:  Notched Shortsword of Stamina will only generate as a Notched Shortsword without this.
-        item->SetItemRandomProperties(Item::GenerateItemRandomPropertyId(itemId));
-
-        uint32 buyoutPrice;
-        uint32 bidPrice = 0;
-
-        // Price of items are set here
-        SetPricesOfItem(prototype, config, buyoutPrice, bidPrice, stackCount);
-
-        // Deposit time
-        uint32 etime = urand(1, 3);
-        switch (etime)
-        {
-            case 1:
-                etime = DAY / 2;
-                break;
-            case 3:
-                etime = 2 *DAY;
-                break;
-            case 2:
-            default:
-                etime = DAY;
-                break;
-        }
-
-        AuctionEntry* auctionEntry = new AuctionEntry();
-        auctionEntry->Id = sObjectMgr->GenerateAuctionID();
-        auctionEntry->owner = sAuctionBotConfig->GetRandChar();
-        auctionEntry->itemGUIDLow = item->GetGUID().GetCounter();
-        auctionEntry->itemEntry = item->GetEntry();
-        auctionEntry->startbid = bidPrice;
-        auctionEntry->buyout = buyoutPrice;
-        auctionEntry->houseId = houseid;
-        auctionEntry->bidder = ObjectGuid::Empty;
-        auctionEntry->bid = 0;
-        auctionEntry->deposit = sAuctionMgr->GetAuctionDeposit(ahEntry, etime, item, stackCount);
-        auctionEntry->auctionHouseEntry = ahEntry;
-        auctionEntry->expire_time = GameTime::GetGameTime() + urand(config.GetMinTime(), config.GetMaxTime()) * HOUR;
-
-        item->SaveToDB(trans);
-        sAuctionMgr->AddAItem(item);
-        auctionHouse->AddAuction(auctionEntry);
-        auctionEntry->SaveToDB(trans);
-
-        ++count;
+        if (PostAuction(config, prototype, GetStackSizeForItem(prototype, config), 100, trans))
+            ++count;
     }
     CharacterDatabase.CommitTransaction(trans);
 
     TC_LOG_DEBUG("ahbot", "AHBot: Added %u items to auction", count);
+}
+
+// Creates one bot auction of stackCount x prototype on config's house. priceRatio (percent) scales the computed prices.
+bool AuctionBotSeller::PostAuction(SellerConfiguration& config, ItemTemplate const* prototype, uint32 stackCount, uint32 priceRatio, CharacterDatabaseTransaction& trans)
+{
+    uint32 houseid = 0;
+    switch (config.GetHouseType())
+    {
+        case AUCTION_HOUSE_ALLIANCE:
+            houseid = AUCTIONHOUSE_ALLIANCE;
+            break;
+        case AUCTION_HOUSE_HORDE:
+            houseid = AUCTIONHOUSE_HORDE;
+            break;
+        default:
+            houseid = AUCTIONHOUSE_NEUTRAL;
+            break;
+    }
+
+    AuctionHouseEntry const* ahEntry = sAuctionHouseStore.LookupEntry(houseid);
+    AuctionHouseObject* auctionHouse = sAuctionMgr->GetAuctionsMap(config.GetHouseType());
+    uint32 itemId = prototype->GetId();
+
+    Item* item = Item::CreateItem(itemId, stackCount);
+    if (!item)
+    {
+        TC_LOG_ERROR("ahbot", "AHBot: Item::CreateItem() returned nullptr for item %u (stack: %u)", itemId, stackCount);
+        return false;
+    }
+
+    // Update the just created item so that if it needs random properties it has them.
+    // Ex:  Notched Shortsword of Stamina will only generate as a Notched Shortsword without this.
+    item->SetItemRandomProperties(Item::GenerateItemRandomPropertyId(itemId));
+
+    uint32 buyoutPrice;
+    uint32 bidPrice = 0;
+
+    // Price of items are set here
+    SetPricesOfItem(prototype, config, buyoutPrice, bidPrice, stackCount);
+    if (priceRatio != 100)
+    {
+        buyoutPrice = std::max<uint32>(1, uint32(uint64(buyoutPrice) * priceRatio / 100));
+        bidPrice = std::max<uint32>(1, std::min(buyoutPrice, uint32(uint64(bidPrice) * priceRatio / 100)));
+    }
+
+    // Deposit time
+    uint32 etime = urand(1, 3);
+    switch (etime)
+    {
+        case 1:
+            etime = DAY / 2;
+            break;
+        case 3:
+            etime = 2 * DAY;
+            break;
+        case 2:
+        default:
+            etime = DAY;
+            break;
+    }
+
+    AuctionEntry* auctionEntry = new AuctionEntry();
+    auctionEntry->Id = sObjectMgr->GenerateAuctionID();
+    auctionEntry->owner = sAuctionBotConfig->GetRandChar();
+    auctionEntry->itemGUIDLow = item->GetGUID().GetCounter();
+    auctionEntry->itemEntry = item->GetEntry();
+    auctionEntry->startbid = bidPrice;
+    auctionEntry->buyout = buyoutPrice;
+    auctionEntry->houseId = houseid;
+    auctionEntry->bidder = ObjectGuid::Empty;
+    auctionEntry->bid = 0;
+    auctionEntry->deposit = sAuctionMgr->GetAuctionDeposit(ahEntry, etime, item, stackCount);
+    auctionEntry->auctionHouseEntry = ahEntry;
+    auctionEntry->expire_time = GameTime::GetGameTime() + urand(config.GetMinTime(), config.GetMaxTime()) * HOUR;
+
+    item->SaveToDB(trans);
+    sAuctionMgr->AddAItem(item);
+    auctionHouse->AddAuction(auctionEntry);
+    auctionEntry->SaveToDB(trans);
+    return true;
+}
+
+// Stack sizes a player would post materials in: mostly 5/10/20/full stacks, sometimes a handful.
+uint32 AuctionBotSeller::GetCommodityStackSize(ItemTemplate const* prototype)
+{
+    uint32 maxStack = std::min<uint32>(prototype->GetMaxStackSize(), 200);
+    if (maxStack <= 1)
+        return 1;
+
+    static uint32 const sizes[] = { 1, 5, 5, 10, 10, 20, 20, 0 }; // 0: full stack
+    uint32 size = sizes[urand(0, std::extent<decltype(sizes)>::value - 1)];
+    if (!size || size > maxStack)
+        size = maxStack;
+    if (size == 1)
+        size = urand(1, std::min<uint32>(maxStack, 4));
+    return size;
+}
+
+// Tops every profession material up to Commodities.PerItem bot auctions on config's house.
+void AuctionBotSeller::AddCommodityAuctions(SellerConfiguration& config)
+{
+    uint32 perItem = sAuctionBotConfig->GetConfig(CONFIG_AHBOT_COMMODITY_PER_ITEM);
+    if (_commodityItems.empty() || !perItem)
+        return;
+
+    // scale the stock with the house's item amount ratio (100 = PerItem as configured, 0 disables the house)
+    uint32 ratio = sAuctionBotConfig->GetConfigItemAmountRatio(config.GetHouseType());
+    perItem = std::max<uint32>(1, std::lroundf(perItem * ratio / 100.f));
+
+    std::vector<uint32> missing;
+    for (uint32 itemId : _commodityItems)
+    {
+        auto itr = config.CommodityCount.find(itemId);
+        uint32 have = itr != config.CommodityCount.end() ? itr->second : 0;
+        for (uint32 i = have; i < perItem; ++i)
+            missing.push_back(itemId);
+    }
+
+    if (missing.empty())
+        return;
+
+    // random order so a capped cycle does not always restock the same materials first
+    std::shuffle(missing.begin(), missing.end(), RandomEngine::Instance());
+
+    uint32 budget = sAuctionBotConfig->GetConfig(CONFIG_AHBOT_COMMODITY_PER_CYCLE);
+    uint32 priceRatio = sAuctionBotConfig->GetConfig(CONFIG_AHBOT_COMMODITY_PRICE_RATIO);
+    uint32 count = 0;
+
+    CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+    for (uint32 itemId : missing)
+    {
+        if (count >= budget)
+            break;
+
+        ItemTemplate const* prototype = sObjectMgr->GetItemTemplate(itemId);
+        if (!prototype)
+            continue;
+
+        if (PostAuction(config, prototype, GetCommodityStackSize(prototype), priceRatio, trans))
+        {
+            ++config.CommodityCount[itemId];
+            ++count;
+        }
+    }
+    CharacterDatabase.CommitTransaction(trans);
+
+    TC_LOG_DEBUG("ahbot", "AHBot: Added %u profession material auctions (%u still missing)", count, uint32(missing.size()) - count);
 }
 
 bool AuctionBotSeller::Update(AuctionHouseType houseType)
@@ -970,6 +1114,7 @@ bool AuctionBotSeller::Update(AuctionHouseType houseType)
         TC_LOG_DEBUG("ahbot", "AHBot: %s selling ...", AuctionBotConfig::GetHouseTypeName(houseType));
         if (SetStat(_houseConfig[houseType]))
             AddNewAuctions(_houseConfig[houseType]);
+        AddCommodityAuctions(_houseConfig[houseType]);
         return true;
     }
     else

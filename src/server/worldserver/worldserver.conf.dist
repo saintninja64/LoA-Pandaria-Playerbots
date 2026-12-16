@@ -3231,6 +3231,47 @@ AuctionHouseBot.ItemsPerCycle.Boost = 1000
 AuctionHouseBot.ItemsPerCycle.Normal = 20
 
 #
+#    AuctionHouseBot.Commodities.Enabled
+#       Description: Keep profession materials in stock. Every tradeable item that a profession recipe
+#                    (primary or secondary: cooking, first aid, fishing...) uses as a reagent - ore, bars, herbs,
+#                    cloth, leather, dust, gems, meat... - is listed item by item instead of being drawn at random
+#                    from the whole item pool, where common materials rarely came up. Vendor-sold reagents are
+#                    only included when AuctionHouseBot.Items.Vendor = 1.
+#       Default:     1 - (Enabled)
+#                    0 - (Disabled)
+
+AuctionHouseBot.Commodities.Enabled = 1
+
+#
+#    AuctionHouseBot.Commodities.PerItem
+#       Description: How many auctions of each profession material to keep up on each auction house
+#                    (scaled by AuctionHouseBot.FACTION.Items.Amount.Ratio). Stacks are mostly 5, 10, 20 or full.
+#       Default:     3 (max 50)
+
+AuctionHouseBot.Commodities.PerItem = 3
+
+#
+#    AuctionHouseBot.Commodities.PerCycle
+#       Description: Most profession material auctions added to one house per seller update.
+#       Default:     200
+
+AuctionHouseBot.Commodities.PerCycle = 200
+
+#
+#    AuctionHouseBot.Commodities.Price.Ratio
+#       Description: Percentage applied on top of the normal AHBot price for profession materials.
+#       Default:     100
+
+AuctionHouseBot.Commodities.Price.Ratio = 100
+
+#
+#    AuctionHouseBot.Commodities.MaxQuality
+#       Description: Highest material quality stocked (0 gray .. 3 blue, 4 purple).
+#       Default:     3
+
+AuctionHouseBot.Commodities.MaxQuality = 3
+
+#
 #    AuctionHouseBot.BuyPrice.Seller
 #       Description: Should the Seller use BuyPrice or SellPrice to determine Bid Prices
 #       Default:     1 - (use SellPrice)

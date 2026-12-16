@@ -22,6 +22,9 @@
 #include "Item.h"
 //#include "ItemTemplate.h"
 #include "AuctionHouseBot.h"
+#include "DatabaseEnvFwd.h"
+#include <unordered_map>
+#include <unordered_set>
 
 struct ItemToSell
 {
@@ -63,6 +66,9 @@ public:
     AuctionHouseType GetHouseType() const { return _houseType; }
 
     uint32 LastMissedItem;
+
+    // profession materials: bot auctions currently up on this house, per item entry (filled by SetStat)
+    std::unordered_map<uint32, uint32> CommodityCount;
 
     void SetMinTime(uint32 value)
     {
@@ -128,6 +134,7 @@ public:
     bool Update(AuctionHouseType houseType) override;
 
     void AddNewAuctions(SellerConfiguration& config);
+    void AddCommodityAuctions(SellerConfiguration& config);
     void SetItemsRatio(uint32 al, uint32 ho, uint32 ne);
     void SetItemsRatioForHouse(AuctionHouseType house, uint32 val);
     void SetItemsAmount(uint32(&vals)[MAX_AUCTION_QUALITY]);
@@ -138,6 +145,13 @@ private:
     SellerConfiguration _houseConfig[MAX_AUCTION_HOUSE_TYPE];
 
     ItemPool _itemPool[MAX_AUCTION_QUALITY][MAX_ITEM_CLASS];
+
+    // profession materials (reagents of profession recipes) stocked by item rather than drawn at random from _itemPool
+    ItemPool _commodityItems;
+    std::unordered_set<uint32> _commoditySet;
+
+    bool PostAuction(SellerConfiguration& config, ItemTemplate const* prototype, uint32 stackCount, uint32 priceRatio, CharacterDatabaseTransaction& trans);
+    static uint32 GetCommodityStackSize(ItemTemplate const* prototype);
 
     void LoadSellerValues(SellerConfiguration& config);
     uint32 SetStat(SellerConfiguration& config);

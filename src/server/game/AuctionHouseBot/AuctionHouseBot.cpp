@@ -296,6 +296,13 @@ void AuctionBotConfig::GetConfigFromFile()
     SetConfig(CONFIG_AHBOT_CLASS_RANDOMSTACKRATIO_MISC, "AuctionHouseBot.Class.RandomStackRatio.Misc", 100);
     SetConfig(CONFIG_AHBOT_CLASS_RANDOMSTACKRATIO_GLYPH, "AuctionHouseBot.Class.RandomStackRatio.Glyph", 0);
 
+    // profession materials kept in stock on every house (see AuctionBotSeller::AddCommodityAuctions)
+    SetConfig(CONFIG_AHBOT_COMMODITY_ENABLED, "AuctionHouseBot.Commodities.Enabled", true);
+    SetConfigMax(CONFIG_AHBOT_COMMODITY_PER_ITEM, "AuctionHouseBot.Commodities.PerItem", 3, 50);
+    SetConfigMinMax(CONFIG_AHBOT_COMMODITY_PER_CYCLE, "AuctionHouseBot.Commodities.PerCycle", 200, 1, 5000);
+    SetConfig(CONFIG_AHBOT_COMMODITY_PRICE_RATIO, "AuctionHouseBot.Commodities.Price.Ratio", 100);
+    SetConfigMax(CONFIG_AHBOT_COMMODITY_MAX_QUALITY, "AuctionHouseBot.Commodities.MaxQuality", AUCTION_QUALITY_BLUE, AUCTION_QUALITY_PURPLE);
+
     SetConfig(CONFIG_AHBOT_BIDPRICE_MIN, "AuctionHouseBot.BidPrice.Min", 0.6f);
     SetConfig(CONFIG_AHBOT_BIDPRICE_MAX, "AuctionHouseBot.BidPrice.Max", 0.9f);
 }
