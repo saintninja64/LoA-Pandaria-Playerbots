@@ -346,6 +346,7 @@ void AddSC_ghostlands();
 void AddSC_gilneas();
 void AddSC_hinterlands();
 void AddSC_ironforge();
+void AddSC_dun_morogh();
 void AddSC_isle_of_queldanas();
 void AddSC_loch_modan();
 void AddSC_redridge_mountains();
@@ -1398,6 +1399,7 @@ void AddEasternKingdomsScripts()
     AddSC_gilneas();
     AddSC_hinterlands();
     AddSC_ironforge();
+    AddSC_dun_morogh();
     AddSC_isle_of_queldanas();
     AddSC_loch_modan();
     AddSC_redridge_mountains();
