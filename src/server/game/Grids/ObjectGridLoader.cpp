@@ -26,6 +26,7 @@
 #include "World.h"
 #include "CellImpl.h"
 #include "CreatureAI.h"
+#include "PoolMgr.h"
 
 void ObjectGridEvacuator::Visit(CreatureMapType &m)
 {
@@ -113,8 +114,15 @@ void LoadHelper(CellGuidSet const& guid_set, CellCoord &cell, GridRefManager<T> 
 {
     for (CellGuidSet::const_iterator i_guid = guid_set.begin(); i_guid != guid_set.end(); ++i_guid)
     {
-        T* obj = new T;
         uint32 guid = *i_guid;
+
+        // A pooled spawn stays in the cell's spawn list after the pool despawns it, so only load
+        // the ones this map's pool has active. Loading an inactive one would let the pool spawn it
+        // a second time later, and two objects with one GUID crash the server.
+        if (sPoolMgr->IsPartOfAPool<T>(guid) && !map->GetPoolData().IsActiveObject<T>(guid))
+            continue;
+
+        T* obj = new T;
         //TC_LOG_INFO("misc", "DEBUG: LoadHelper from table: %s for (guid: %u) Loading", table, guid);
         if (!obj->LoadFromDB(guid, map))
         {

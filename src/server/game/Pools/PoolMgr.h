@@ -92,6 +92,7 @@ class PoolGroup
 
         void Spawn1Object(ActivePoolData& spawns, PoolObject* obj);
         void ReSpawn1Object(ActivePoolData& spawns, PoolObject* obj);
+        bool IsStillInMap(ActivePoolData& spawns, uint32 guid);
         void RemoveOneRelation(uint32 child_pool_id);
         uint32 GetFirstEqualChancedObjectId()
         {

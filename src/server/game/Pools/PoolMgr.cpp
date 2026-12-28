@@ -325,6 +325,10 @@ void PoolGroup<T>::SpawnObject(ActivePoolData& spawns, uint32 limit, uint32 trig
             continue;
         if (obj->guid == lastDespawned)
             continue;
+        // Its last copy is despawned but still waits in the map's remove list: a new copy now
+        // would share its GUID and crash the server. Count it as a failed roll.
+        if (obj->guid != triggerFrom && IsStillInMap(spawns, obj->guid))
+            continue;
 
         if (obj->guid == triggerFrom)
         {
@@ -343,6 +347,31 @@ void PoolGroup<T>::SpawnObject(ActivePoolData& spawns, uint32 limit, uint32 trig
             triggerFrom = 0;
         }
     }
+}
+
+// Whether an object of this spawn is still in the map, e.g. despawned this tick but not yet removed
+template<>
+bool PoolGroup<Creature>::IsStillInMap(ActivePoolData& spawns, uint32 guid)
+{
+    return spawns.GetMap()->GetCreatureBySpawnIdStore().count(guid) != 0;
+}
+
+template<>
+bool PoolGroup<GameObject>::IsStillInMap(ActivePoolData& spawns, uint32 guid)
+{
+    return spawns.GetMap()->GetGameObjectBySpawnIdStore().count(guid) != 0;
+}
+
+template<>
+bool PoolGroup<Pool>::IsStillInMap(ActivePoolData& /*spawns*/, uint32 /*guid*/)
+{
+    return false;
+}
+
+template<>
+bool PoolGroup<Quest>::IsStillInMap(ActivePoolData& /*spawns*/, uint32 /*guid*/)
+{
+    return false;
 }
 
 // Method that is actualy doing the spawn job on 1 creature
