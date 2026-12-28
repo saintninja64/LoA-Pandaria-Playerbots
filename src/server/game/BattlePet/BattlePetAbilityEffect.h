@@ -58,6 +58,7 @@ public:
 
     BattlePet* GetActiveOpponent();
     void AddTargets();
+    void AddAuraTickTargets(BattlePet* auraHolder);
     void AddTarget(BattlePet* target);
 
     uint32 CalculateDamage(uint32 damage);

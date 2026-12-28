@@ -319,6 +319,30 @@ void BattlePetAbilityEffect::AddTargets()
     }
 }
 
+// Targets for an effect fired by an aura tick. The aura's caster is m_caster and
+// the pet wearing the aura is auraHolder. A "caster" effect (heal, buff) goes to
+// the aura's caster; a "target" effect (damage) goes to whichever of the two is
+// the enemy, so a DoT on the enemy hits the enemy and a self-aura such as
+// Immolation hits the caster's current opponent rather than the caster.
+void BattlePetAbilityEffect::AddAuraTickTargets(BattlePet* auraHolder)
+{
+    switch (Handlers[m_effectEntry->EffectProperty].Target)
+    {
+        case PET_BATTLE_ABILITY_TARGET_CASTER:
+            AddTarget(m_caster);
+            break;
+        case PET_BATTLE_ABILITY_TARGET_TARGET:
+            if (auraHolder->GetTeamIndex() != m_caster->GetTeamIndex())
+                AddTarget(auraHolder);
+            else
+                AddTarget(GetActiveOpponent());
+            break;
+        default:
+            AddTargets();
+            break;
+    }
+}
+
 void BattlePetAbilityEffect::AddTarget(BattlePet* battlePet)
 {
     if (!battlePet)

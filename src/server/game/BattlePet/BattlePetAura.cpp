@@ -76,6 +76,9 @@ void BattlePetAura::Process()
             if (!abilityTurnEntry || abilityTurnEntry->AbilityId != m_ability)
                 continue;
 
+            if (abilityTurnEntry->ProcType != PET_BATTLE_ABILITY_PROC_ON_NONE)
+                continue;
+
             turnCount++;
             topMaxTurnId = std::max(topMaxTurnId, abilityTurnEntry->Duration);
         }
@@ -85,6 +88,10 @@ void BattlePetAura::Process()
             // make sure ability turn entry is for auras ability
             auto abilityTurnEntry = sBattlePetAbilityTurnStore.LookupEntry(i);
             if (!abilityTurnEntry || abilityTurnEntry->AbilityId != m_ability)
+                continue;
+
+            // proc turns (on aura removed, on damage taken, ...) are not part of the tick
+            if (abilityTurnEntry->ProcType != PET_BATTLE_ABILITY_PROC_ON_NONE)
                 continue;
 
             // make sure ability has reached duration required for effect
@@ -101,8 +108,8 @@ void BattlePetAura::Process()
                 BattlePetAbilityEffect abilityEffect;
                 abilityEffect.SetAbilityInfo(m_ability, abilityEffectEntry, abilityEntry->FamilyId);
                 abilityEffect.SetCaster(m_caster);
-                abilityEffect.AddTarget(m_target);
                 abilityEffect.SetParentBattle(m_petBattle);
+                abilityEffect.AddAuraTickTargets(m_target);
 
                 abilityEffect.Execute();
             }
